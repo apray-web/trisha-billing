@@ -1,0 +1,158 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Admin {
+  id        String   @id @default(cuid())
+  username  String   @unique
+  password  String
+  fullName  String
+  role      String   @default("admin") // admin, operator, viewer
+  isActive  Boolean  @default(true)
+  lastLogin DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model MikrotikConfig {
+  id          String   @id @default(cuid())
+  name        String   @default("MikroTik Utama")
+  host        String
+  port        Int      @default(8728)
+  username    String
+  password    String
+  apiPort     Int      @default(8728)
+  isActive    Boolean  @default(true)
+  lastSync    DateTime?
+  lastStatus  String?  // CONNECTED, ERROR, TIMEOUT
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model RadiusConfig {
+  id           String   @id @default(cuid())
+  serverName   String   @default("Trisha Multi Digital RADIUS")
+  ipAddress    String   @default("0.0.0.0")
+  authPort     Int      @default(1812)
+  acctPort     Int      @default(1813)
+  secret       String
+  nasIp        String?
+  coaPort      Int      @default(3799)
+  isEnabled    Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model SyncLog {
+  id          String   @id @default(cuid())
+  type        String   // PPPOE_SYNC, HOTSPOT_SYNC, PLAN_SYNC
+  direction   String   // TO_MIKROTIK, FROM_MIKROTIK
+  status      String   // SUCCESS, FAILED, PARTIAL
+  totalItems  Int      @default(0)
+  successItems Int     @default(0)
+  failedItems Int      @default(0)
+  errorMessage String?
+  duration    Int      @default(0) // in ms
+  createdAt   DateTime @default(now())
+}
+
+model Plan {
+  id          String   @id @default(cuid())
+  name        String
+  type        String   // HOTSPOT or PPPOE
+  price       Float
+  duration    Int      // in minutes (e.g., 60, 1440, 43200)
+  bandwidthUp String   // e.g., "2M", "5M"
+  bandwidthDown String // e.g., "5M", "10M"
+  dataLimit   Int?     // in MB, null = unlimited
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  vouchers    HotspotVoucher[]
+  pppoeUsers  PPPoEUser[]
+  transactions Transaction[]
+}
+
+model Customer {
+  id         String    @id @default(cuid())
+  name       String
+  phone      String?
+  email      String?
+  address    String?
+  notes      String?
+  isIsolated Boolean   @default(false)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  transactions Transaction[]
+  pppoeUsers  PPPoEUser[]
+}
+
+model HotspotVoucher {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  planId      String
+  plan        Plan     @relation(fields: [planId], references: [id])
+  status      String   @default("AVAILABLE") // AVAILABLE, USED, EXPIRED
+  usedBy      String?
+  usedAt      DateTime?
+  createdAt   DateTime @default(now())
+  expiresAt   DateTime?
+
+  transactions Transaction[]
+}
+
+model PPPoEUser {
+  id          String   @id @default(cuid())
+  username    String   @unique
+  password    String
+  planId      String
+  plan        Plan     @relation(fields: [planId], references: [id])
+  customerId  String?
+  customer    Customer? @relation(fields: [customerId], references: [id])
+  status      String   @default("ACTIVE") // ACTIVE, DISABLED, EXPIRED, ISOLATED
+  isIsolated  Boolean  @default(false)
+  isolatedAt  DateTime?
+  isolatedReason String?
+  syncedToMikrotik Boolean @default(false)
+  lastSeen    DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  expiresAt   DateTime?
+
+  transactions Transaction[]
+  isolirLogs  IsolirLog[]
+}
+
+model Transaction {
+  id          String   @id @default(cuid())
+  type        String   // VOUCHER_PURCHASE, PPPOE_SUBSCRIPTION, TOPUP
+  amount      Float
+  planId      String?
+  plan        Plan?    @relation(fields: [planId], references: [id])
+  customerId  String?
+  customer    Customer? @relation(fields: [customerId], references: [id])
+  voucherId   String?
+  voucher     HotspotVoucher? @relation(fields: [voucherId], references: [id])
+  pppoeUserId String?
+  pppoeUser   PPPoEUser? @relation(fields: [pppoeUserId], references: [id])
+  status      String   @default("SUCCESS") // SUCCESS, FAILED, REFUNDED
+  notes       String?
+  createdAt   DateTime @default(now())
+}
+
+model IsolirLog {
+  id          String   @id @default(cuid())
+  pppoeUserId String
+  pppoeUser   PPPoEUser @relation(fields: [pppoeUserId], references: [id])
+  action      String   // ISOLATE, UNISOLATE
+  reason      String?
+  triggeredBy String   @default("AUTO") // AUTO, MANUAL
+  createdAt   DateTime @default(now())
+}

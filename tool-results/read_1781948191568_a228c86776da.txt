@@ -1,0 +1,702 @@
+     1→'use client'
+     2→
+     3→import { useState, useEffect, useCallback, useRef } from 'react'
+     4→import { Plus, Trash2, Search, Ticket, RefreshCw, Printer, Copy, Check } from 'lucide-react'
+     5→import { toast } from 'sonner'
+     6→
+     7→import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+     8→import { Button } from '@/components/ui/button'
+     9→import { Input } from '@/components/ui/input'
+    10→import { Label } from '@/components/ui/label'
+    11→import { Badge } from '@/components/ui/badge'
+    12→import { Skeleton } from '@/components/ui/skeleton'
+    13→import {
+    14→  Dialog,
+    15→  DialogContent,
+    16→  DialogHeader,
+    17→  DialogTitle,
+    18→  DialogFooter,
+    19→} from '@/components/ui/dialog'
+    20→import {
+    21→  AlertDialog,
+    22→  AlertDialogAction,
+    23→  AlertDialogCancel,
+    24→  AlertDialogContent,
+    25→  AlertDialogDescription,
+    26→  AlertDialogFooter,
+    27→  AlertDialogHeader,
+    28→  AlertDialogTitle,
+    29→  AlertDialogTrigger,
+    30→} from '@/components/ui/alert-dialog'
+    31→import {
+    32→  Table,
+    33→  TableBody,
+    34→  TableCell,
+    35→  TableHead,
+    36→  TableHeader,
+    37→  TableRow,
+    38→} from '@/components/ui/table'
+    39→import {
+    40→  Select,
+    41→  SelectContent,
+    42→  SelectItem,
+    43→  SelectTrigger,
+    44→  SelectValue,
+    45→} from '@/components/ui/select'
+    46→import {
+    47→  Pagination,
+    48→  PaginationContent,
+    49→  PaginationItem,
+    50→  PaginationLink,
+    51→  PaginationNext,
+    52→  PaginationPrevious,
+    53→} from '@/components/ui/pagination'
+    54→import { formatRupiah, formatDate } from '@/lib/format'
+    55→
+    56→// ─── Types ───────────────────────────────────────────────────────────────────
+    57→
+    58→interface Voucher {
+    59→  id: string
+    60→  code: string
+    61→  planId: string
+    62→  plan: {
+    63→    id: string
+    64→    name: string
+    65→    price: number
+    66→    duration: number
+    67→  }
+    68→  status: string
+    69→  usedBy: string | null
+    70→  usedAt: string | null
+    71→  createdAt: string
+    72→  expiresAt: string | null
+    73→}
+    74→
+    75→interface VoucherStats {
+    76→  available: number
+    77→  used: number
+    78→  expired: number
+    79→}
+    80→
+    81→interface PlanBasic {
+    82→  id: string
+    83→  name: string
+    84→  type: string
+    85→  price: number
+    86→  duration: number
+    87→}
+    88→
+    89→// ─── Component ───────────────────────────────────────────────────────────────
+    90→
+    91→export default function VouchersPage() {
+    92→  // Data state
+    93→  const [vouchers, setVouchers] = useState<Voucher[]>([])
+    94→  const [plans, setPlans] = useState<PlanBasic[]>([])
+    95→  const [total, setTotal] = useState(0)
+    96→  const [loading, setLoading] = useState(true)
+    97→
+    98→  // Filter state
+    99→  const [statusFilter, setStatusFilter] = useState('ALL')
+   100→  const [search, setSearch] = useState('')
+   101→  const [page, setPage] = useState(1)
+   102→  const limit = 20
+   103→
+   104→  // Stats
+   105→  const [stats, setStats] = useState<VoucherStats>({ available: 0, used: 0, expired: 0 })
+   106→
+   107→  // Generate dialog
+   108→  const [genDialogOpen, setGenDialogOpen] = useState(false)
+   109→  const [genPlanId, setGenPlanId] = useState('')
+   110→  const [genQuantity, setGenQuantity] = useState('1')
+   111→  const [generating, setGenerating] = useState(false)
+   112→
+   113→  // Result dialog
+   114→  const [resultDialogOpen, setResultDialogOpen] = useState(false)
+   115→  const [generatedCodes, setGeneratedCodes] = useState<string[]>([])
+   116→  const [generatedPlanName, setGeneratedPlanName] = useState('')
+   117→
+   118→  // Copy feedback
+   119→  const [copiedId, setCopiedId] = useState<string | null>(null)
+   120→
+   121→  // Print ref
+   122→  const printRef = useRef<HTMLDivElement>(null)
+   123→
+   124→  // ─── Calculate total pages ─────────────────────────────────────────────────
+   125→
+   126→  const totalPages = Math.ceil(total / limit)
+   127→
+   128→  // ─── Fetch Vouchers ───────────────────────────────────────────────────────
+   129→
+   130→  const fetchVouchers = useCallback(async () => {
+   131→    setLoading(true)
+   132→    try {
+   133→      const params = new URLSearchParams()
+   134→      if (statusFilter !== 'ALL') params.set('status', statusFilter)
+   135→      params.set('page', String(page))
+   136→      params.set('limit', String(limit))
+   137→      if (search) params.set('search', search)
+   138→
+   139→      const res = await fetch(`/api/vouchers?${params.toString()}`)
+   140→      if (!res.ok) throw new Error('Gagal memuat data')
+   141→      const data = await res.json()
+   142→      setVouchers(data.data || [])
+   143→      setTotal(data.total || 0)
+   144→    } catch {
+   145→      toast.error('Gagal memuat voucher')
+   146→    } finally {
+   147→      setLoading(false)
+   148→    }
+   149→  }, [statusFilter, page, search])
+   150→
+   151→  // ─── Fetch Stats ───────────────────────────────────────────────────────────
+   152→
+   153→  const fetchStats = useCallback(async () => {
+   154→    try {
+   155→      const [availableRes, usedRes, expiredRes] = await Promise.all([
+   156→        fetch('/api/vouchers?status=AVAILABLE&limit=1'),
+   157→        fetch('/api/vouchers?status=USED&limit=1'),
+   158→        fetch('/api/vouchers?status=EXPIRED&limit=1'),
+   159→      ])
+   160→
+   161→      const [availableData, usedData, expiredData] = await Promise.all([
+   162→        availableRes.json(),
+   163→        usedRes.json(),
+   164→        expiredRes.json(),
+   165→      ])
+   166→
+   167→      setStats({
+   168→        available: availableData.total || 0,
+   169→        used: usedData.total || 0,
+   170→        expired: expiredData.total || 0,
+   171→      })
+   172→    } catch {
+   173→      // Stats fetch silently fails - non-critical
+   174→    }
+   175→  }, [])
+   176→
+   177→  // ─── Fetch Plans (hotspot only) ───────────────────────────────────────────
+   178→
+   179→  const fetchPlans = useCallback(async () => {
+   180→    try {
+   181→      const res = await fetch('/api/plans')
+   182→      if (!res.ok) throw new Error('Gagal memuat paket')
+   183→      const data = await res.json()
+   184→      setPlans(data.filter((p: PlanBasic) => p.id && p.type === 'HOTSPOT').map((p: PlanBasic) => ({ id: p.id, name: p.name, price: p.price, duration: p.duration })))
+   185→    } catch {
+   186→      // Plans fetch silently fails
+   187→    }
+   188→  }, [])
+   189→
+   190→  // ─── Effects ─────────────────────────────────────────────────────────────
+   191→
+   192→  useEffect(() => {
+   193→    fetchVouchers()
+   194→    fetchStats()
+   195→  }, [fetchVouchers, fetchStats])
+   196→
+   197→  useEffect(() => {
+   198→    fetchPlans()
+   199→  }, [fetchPlans])
+   200→
+   201→  // Reset page when filter/search changes
+   202→  useEffect(() => {
+   203→    setPage(1)
+   204→  }, [statusFilter, search])
+   205→
+   206→  // ─── Copy Code ────────────────────────────────────────────────────────────
+   207→
+   208→  const handleCopy = async (code: string, id: string) => {
+   209→    try {
+   210→      await navigator.clipboard.writeText(code)
+   211→      setCopiedId(id)
+   212→      toast.success(`Kode "${code}" disalin`)
+   213→      setTimeout(() => setCopiedId(null), 2000)
+   214→    } catch {
+   215→      toast.error('Gagal menyalin kode')
+   216→    }
+   217→  }
+   218→
+   219→  // ─── Generate Vouchers ────────────────────────────────────────────────────
+   220→
+   221→  const handleGenerate = async () => {
+   222→    const qty = parseInt(genQuantity)
+   223→    if (!genPlanId || !qty || qty < 1 || qty > 100) {
+   224→      toast.error('Harap pilih paket dan jumlah yang valid (1-100)')
+   225→      return
+   226→    }
+   227→
+   228→    setGenerating(true)
+   229→    try {
+   230→      const res = await fetch('/api/vouchers', {
+   231→        method: 'POST',
+   232→        headers: { 'Content-Type': 'application/json' },
+   233→        body: JSON.stringify({ planId: genPlanId, quantity: genQuantity }),
+   234→      })
+   235→      if (!res.ok) throw new Error('Gagal generate voucher')
+   236→
+   237→      const data = await res.json()
+   238→      const codes = (data.data || []).map((v: Voucher) => v.code)
+   239→      const planName = plans.find((p) => p.id === genPlanId)?.name || 'Paket'
+   240→
+   241→      setGeneratedCodes(codes)
+   242→      setGeneratedPlanName(planName)
+   243→      setGenDialogOpen(false)
+   244→      setResultDialogOpen(true)
+   245→
+   246→      toast.success(`${qty} voucher berhasil digenerate`)
+   247→      fetchVouchers()
+   248→      fetchStats()
+   249→    } catch {
+   250→      toast.error('Gagal generate voucher')
+   251→    } finally {
+   252→      setGenerating(false)
+   253→    }
+   254→  }
+   255→
+   256→  // ─── Delete Voucher ───────────────────────────────────────────────────────
+   257→
+   258→  const handleDelete = async (id: string) => {
+   259→    try {
+   260→      const res = await fetch(`/api/vouchers?id=${encodeURIComponent(id)}`, { method: 'DELETE' })
+   261→      if (!res.ok) throw new Error('Gagal menghapus voucher')
+   262→      toast.success('Voucher berhasil dihapus')
+   263→      fetchVouchers()
+   264→      fetchStats()
+   265→    } catch {
+   266→      toast.error('Gagal menghapus voucher')
+   267→    }
+   268→  }
+   269→
+   270→  // ─── Print Vouchers ────────────────────────────────────────────────────────
+   271→
+   272→  const handlePrint = () => {
+   273→    if (!printRef.current) return
+   274→    const printContent = printRef.current.innerHTML
+   275→    const printWindow = window.open('', '_blank')
+   276→    if (!printWindow) {
+   277→      toast.error('Tidak dapat membuka jendela cetak')
+   278→      return
+   279→    }
+   280→    printWindow.document.write(`
+   281→      <!DOCTYPE html>
+   282→      <html>
+   283→        <head>
+   284→          <title>Voucher - ${generatedPlanName}</title>
+   285→          <style>
+   286→            body { font-family: 'Courier New', monospace; padding: 20px; }
+   287→            .voucher-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+   288→            .voucher-item { border: 2px dashed #333; padding: 16px; text-align: center; page-break-inside: avoid; }
+   289→            .voucher-code { font-size: 20px; font-weight: bold; letter-spacing: 3px; margin: 8px 0; }
+   290→            .voucher-plan { font-size: 12px; color: #666; }
+   291→            h2 { text-align: center; margin-bottom: 20px; }
+   292→          </style>
+   293→        </head>
+   294→        <body>
+   295→          <h2>Voucher Hotspot - ${generatedPlanName}</h2>
+   296→          ${printContent}
+   297→          <script>window.print(); window.close();</script>
+   298→        </body>
+   299→      </html>
+   300→    `)
+   301→    printWindow.document.close()
+   302→  }
+   303→
+   304→  // ─── Status Badge Helper ───────────────────────────────────────────────────
+   305→
+   306→  const getStatusBadge = (status: string) => {
+   307→    switch (status) {
+   308→      case 'AVAILABLE':
+   309→        return <Badge className="bg-emerald-100 text-emerald-700 border-emerald-200 hover:bg-emerald-100">Tersedia</Badge>
+   310→      case 'USED':
+   311→        return <Badge className="bg-blue-100 text-blue-700 border-blue-200 hover:bg-blue-100">Terpakai</Badge>
+   312→      case 'EXPIRED':
+   313→        return <Badge className="bg-red-100 text-red-700 border-red-200 hover:bg-red-100">Expired</Badge>
+   314→      default:
+   315→        return <Badge variant="outline">{status}</Badge>
+   316→    }
+   317→  }
+   318→
+   319→  // ─── Render ───────────────────────────────────────────────────────────────
+   320→
+   321→  return (
+   322→    <div className="space-y-6">
+   323→      {/* Header */}
+   324→      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+   325→        <div className="flex items-center gap-3">
+   326→          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-emerald-100 text-emerald-600">
+   327→            <Ticket className="h-5 w-5" />
+   328→          </div>
+   329→          <div>
+   330→            <h1 className="text-2xl font-bold tracking-tight">Voucher Hotspot</h1>
+   331→            <p className="text-sm text-muted-foreground">Kelola voucher layanan hotspot</p>
+   332→          </div>
+   333→        </div>
+   334→        <div className="flex gap-2">
+   335→          <Button variant="outline" size="sm" onClick={() => { fetchVouchers(); fetchStats(); }} disabled={loading}>
+   336→            <RefreshCw className={`mr-2 h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+   337→            Refresh
+   338→          </Button>
+   339→          <Button size="sm" onClick={() => { setGenPlanId(''); setGenQuantity('1'); setGenDialogOpen(true); }} className="bg-emerald-600 hover:bg-emerald-700">
+   340→            <Plus className="mr-2 h-4 w-4" />
+   341→            Generate Voucher
+   342→          </Button>
+   343→        </div>
+   344→      </div>
+   345→
+   346→      {/* Stats Row */}
+   347→      <div className="grid grid-cols-3 gap-4">
+   348→        <Card className="border-emerald-200 bg-emerald-50/50">
+   349→          <CardContent className="p-4">
+   350→            <div className="flex items-center justify-between">
+   351→              <div>
+   352→                <p className="text-sm font-medium text-emerald-600">Tersedia</p>
+   353→                <p className="text-2xl font-bold text-emerald-700">{stats.available}</p>
+   354→              </div>
+   355→              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-emerald-100">
+   356→                <Ticket className="h-5 w-5 text-emerald-600" />
+   357→              </div>
+   358→            </div>
+   359→          </CardContent>
+   360→        </Card>
+   361→        <Card className="border-blue-200 bg-blue-50/50">
+   362→          <CardContent className="p-4">
+   363→            <div className="flex items-center justify-between">
+   364→              <div>
+   365→                <p className="text-sm font-medium text-blue-600">Terpakai</p>
+   366→                <p className="text-2xl font-bold text-blue-700">{stats.used}</p>
+   367→              </div>
+   368→              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-100">
+   369→                <Check className="h-5 w-5 text-blue-600" />
+   370→              </div>
+   371→            </div>
+   372→          </CardContent>
+   373→        </Card>
+   374→        <Card className="border-red-200 bg-red-50/50">
+   375→          <CardContent className="p-4">
+   376→            <div className="flex items-center justify-between">
+   377→              <div>
+   378→                <p className="text-sm font-medium text-red-600">Expired</p>
+   379→                <p className="text-2xl font-bold text-red-700">{stats.expired}</p>
+   380→              </div>
+   381→              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-red-100">
+   382→                <RefreshCw className="h-5 w-5 text-red-600" />
+   383→              </div>
+   384→            </div>
+   385→          </CardContent>
+   386→        </Card>
+   387→      </div>
+   388→
+   389→      {/* Filter Bar */}
+   390→      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+   391→        <div className="relative w-full sm:w-72">
+   392→          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+   393→          <Input
+   394→            placeholder="Cari kode voucher..."
+   395→            value={search}
+   396→            onChange={(e) => setSearch(e.target.value)}
+   397→            className="pl-9"
+   398→          />
+   399→        </div>
+   400→        <Select value={statusFilter} onValueChange={setStatusFilter}>
+   401→          <SelectTrigger className="w-full sm:w-44">
+   402→            <SelectValue placeholder="Filter status" />
+   403→          </SelectTrigger>
+   404→          <SelectContent>
+   405→            <SelectItem value="ALL">Semua Status</SelectItem>
+   406→            <SelectItem value="AVAILABLE">Tersedia</SelectItem>
+   407→            <SelectItem value="USED">Terpakai</SelectItem>
+   408→            <SelectItem value="EXPIRED">Expired</SelectItem>
+   409→          </SelectContent>
+   410→        </Select>
+   411→      </div>
+   412→
+   413→      {/* Table */}
+   414→      <Card>
+   415→        <CardContent className="p-0">
+   416→          <div className="overflow-x-auto">
+   417→            <Table>
+   418→              <TableHeader>
+   419→                <TableRow>
+   420→                  <TableHead className="w-[160px]">Kode Voucher</TableHead>
+   421→                  <TableHead>Paket</TableHead>
+   422→                  <TableHead className="w-[120px]">Harga</TableHead>
+   423→                  <TableHead className="w-[100px]">Status</TableHead>
+   424→                  <TableHead className="w-[150px]">Dibuat</TableHead>
+   425→                  <TableHead className="w-[150px]">Expires</TableHead>
+   426→                  <TableHead className="w-[140px]">Digunakan Oleh</TableHead>
+   427→                  <TableHead className="w-[140px] text-right">Aksi</TableHead>
+   428→                </TableRow>
+   429→              </TableHeader>
+   430→              <TableBody>
+   431→                {loading ? (
+   432→                  // Loading skeleton rows
+   433→                  Array.from({ length: 6 }).map((_, i) => (
+   434→                    <TableRow key={i}>
+   435→                      {Array.from({ length: 8 }).map((_, j) => (
+   436→                        <TableCell key={j}>
+   437→                          <Skeleton className="h-5 w-full rounded" />
+   438→                        </TableCell>
+   439→                      ))}
+   440→                    </TableRow>
+   441→                  ))
+   442→                ) : vouchers.length === 0 ? (
+   443→                  <TableRow>
+   444→                    <TableCell colSpan={8} className="h-32 text-center text-muted-foreground">
+   445→                      <div className="flex flex-col items-center gap-2">
+   446→                        <Ticket className="h-10 w-10 text-muted-foreground/40" />
+   447→                        <p>Belum ada voucher</p>
+   448→                        <Button variant="outline" size="sm" onClick={() => setGenDialogOpen(true)}>
+   449→                          <Plus className="mr-2 h-4 w-4" />
+   450→                          Generate Voucher Pertama
+   451→                        </Button>
+   452→                      </div>
+   453→                    </TableCell>
+   454→                  </TableRow>
+   455→                ) : (
+   456→                  vouchers.map((voucher) => (
+   457→                    <TableRow key={voucher.id}>
+   458→                      <TableCell>
+   459→                        <div className="flex items-center gap-2">
+   460→                          <code className="rounded bg-muted px-2 py-1 font-mono text-sm font-bold tracking-wider">
+   461→                            {voucher.code}
+   462→                          </code>
+   463→                          <Button
+   464→                            variant="ghost"
+   465→                            size="icon"
+   466→                            className="h-7 w-7 shrink-0"
+   467→                            onClick={() => handleCopy(voucher.code, voucher.id)}
+   468→                          >
+   469→                            {copiedId === voucher.id ? (
+   470→                              <Check className="h-3.5 w-3.5 text-emerald-500" />
+   471→                            ) : (
+   472→                              <Copy className="h-3.5 w-3.5" />
+   473→                            )}
+   474→                          </Button>
+   475→                        </div>
+   476→                      </TableCell>
+   477→                      <TableCell className="font-medium">{voucher.plan.name}</TableCell>
+   478→                      <TableCell className="font-semibold text-emerald-600">
+   479→                        {formatRupiah(voucher.plan.price)}
+   480→                      </TableCell>
+   481→                      <TableCell>{getStatusBadge(voucher.status)}</TableCell>
+   482→                      <TableCell className="text-sm text-muted-foreground">
+   483→                        {formatDate(voucher.createdAt)}
+   484→                      </TableCell>
+   485→                      <TableCell className="text-sm text-muted-foreground">
+   486→                        {voucher.expiresAt ? formatDate(voucher.expiresAt) : '-'}
+   487→                      </TableCell>
+   488→                      <TableCell className="text-sm">
+   489→                        {voucher.usedBy || <span className="text-muted-foreground">-</span>}
+   490→                      </TableCell>
+   491→                      <TableCell className="text-right">
+   492→                        <AlertDialog>
+   493→                          <AlertDialogTrigger asChild>
+   494→                            <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive hover:text-destructive">
+   495→                              <Trash2 className="h-4 w-4" />
+   496→                            </Button>
+   497→                          </AlertDialogTrigger>
+   498→                          <AlertDialogContent>
+   499→                            <AlertDialogHeader>
+   500→                              <AlertDialogTitle>Hapus Voucher?</AlertDialogTitle>
+   501→                              <AlertDialogDescription>
+   502→                                Apakah Anda yakin ingin menghapus voucher &quot;{voucher.code}&quot;? 
+   503→                                Tindakan ini tidak dapat dibatalkan.
+   504→                              </AlertDialogDescription>
+   505→                            </AlertDialogHeader>
+   506→                            <AlertDialogFooter>
+   507→                              <AlertDialogCancel>Batal</AlertDialogCancel>
+   508→                              <AlertDialogAction
+   509→                                onClick={() => handleDelete(voucher.id)}
+   510→                                className="bg-destructive hover:bg-destructive/90"
+   511→                              >
+   512→                                Hapus
+   513→                              </AlertDialogAction>
+   514→                            </AlertDialogFooter>
+   515→                          </AlertDialogContent>
+   516→                        </AlertDialog>
+   517→                      </TableCell>
+   518→                    </TableRow>
+   519→                  ))
+   520→                )}
+   521→              </TableBody>
+   522→            </Table>
+   523→          </div>
+   524→        </CardContent>
+   525→      </Card>
+   526→
+   527→      {/* Pagination */}
+   528→      {totalPages > 1 && (
+   529→        <div className="flex items-center justify-between">
+   530→          <p className="text-sm text-muted-foreground">
+   531→            Menampilkan {((page - 1) * limit) + 1}–{Math.min(page * limit, total)} dari {total} voucher
+   532→          </p>
+   533→          <Pagination>
+   534→            <PaginationContent>
+   535→              <PaginationItem>
+   536→                <PaginationPrevious
+   537→                  href="#"
+   538→                  onClick={(e) => { e.preventDefault(); setPage((p) => Math.max(1, p - 1)) }}
+   539→                  className={page <= 1 ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
+   540→                />
+   541→              </PaginationItem>
+   542→              {Array.from({ length: totalPages }, (_, i) => i + 1)
+   543→                .filter((p) => p === 1 || p === totalPages || Math.abs(p - page) <= 1)
+   544→                .reduce<(number | 'ellipsis')[]>((acc, p, idx, arr) => {
+   545→                  if (idx > 0 && p - (arr[idx - 1] as number) > 1) {
+   546→                    acc.push('ellipsis')
+   547→                  }
+   548→                  acc.push(p)
+   549→                  return acc
+   550→                }, [])
+   551→                .map((item, idx) =>
+   552→                  item === 'ellipsis' ? (
+   553→                    <PaginationItem key={`ellipsis-${idx}`}>
+   554→                      <span className="flex h-9 w-9 items-center justify-center">...</span>
+   555→                    </PaginationItem>
+   556→                  ) : (
+   557→                    <PaginationItem key={item}>
+   558→                      <PaginationLink
+   559→                        href="#"
+   560→                        onClick={(e) => { e.preventDefault(); setPage(item as number) }}
+   561→                        isActive={item === page}
+   562→                        className="cursor-pointer"
+   563→                      >
+   564→                        {item}
+   565→                      </PaginationLink>
+   566→                    </PaginationItem>
+   567→                  )
+   568→                )}
+   569→              <PaginationItem>
+   570→                <PaginationNext
+   571→                  href="#"
+   572→                  onClick={(e) => { e.preventDefault(); setPage((p) => Math.min(totalPages, p + 1)) }}
+   573→                  className={page >= totalPages ? 'pointer-events-none opacity-50' : 'cursor-pointer'}
+   574→                />
+   575→              </PaginationItem>
+   576→            </PaginationContent>
+   577→          </Pagination>
+   578→        </div>
+   579→      )}
+   580→
+   581→      {/* Generate Voucher Dialog */}
+   582→      <Dialog open={genDialogOpen} onOpenChange={setGenDialogOpen}>
+   583→        <DialogContent className="sm:max-w-md">
+   584→          <DialogHeader>
+   585→            <DialogTitle>Generate Voucher Hotspot</DialogTitle>
+   586→          </DialogHeader>
+   587→
+   588→          <div className="grid gap-4 py-2">
+   589→            {/* Pilih Paket */}
+   590→            <div className="grid gap-2">
+   591→              <Label htmlFor="gen-plan">Pilih Paket</Label>
+   592→              <Select value={genPlanId} onValueChange={setGenPlanId}>
+   593→                <SelectTrigger id="gen-plan">
+   594→                  <SelectValue placeholder="Pilih paket..." />
+   595→                </SelectTrigger>
+   596→                <SelectContent>
+   597→                  {plans.map((plan) => (
+   598→                    <SelectItem key={plan.id} value={plan.id}>
+   599→                      {plan.name} — {formatRupiah(plan.price)}
+   600→                    </SelectItem>
+   601→                  ))}
+   602→                </SelectContent>
+   603→              </Select>
+   604→            </div>
+   605→
+   606→            {/* Jumlah Voucher */}
+   607→            <div className="grid gap-2">
+   608→              <Label htmlFor="gen-qty">Jumlah Voucher</Label>
+   609→              <Input
+   610→                id="gen-qty"
+   611→                type="number"
+   612→                min={1}
+   613→                max={100}
+   614→                value={genQuantity}
+   615→                onChange={(e) => setGenQuantity(e.target.value)}
+   616→                placeholder="1 - 100"
+   617→              />
+   618→              <p className="text-xs text-muted-foreground">Minimal 1, maksimal 100 voucher</p>
+   619→            </div>
+   620→          </div>
+   621→
+   622→          <DialogFooter>
+   623→            <Button variant="outline" onClick={() => setGenDialogOpen(false)} disabled={generating}>
+   624→              Batal
+   625→            </Button>
+   626→            <Button
+   627→              onClick={handleGenerate}
+   628→              disabled={generating}
+   629→              className="bg-emerald-600 hover:bg-emerald-700"
+   630→            >
+   631→              {generating ? (
+   632→                <>
+   633→                  <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
+   634→                  Generating...
+   635→                </>
+   636→              ) : (
+   637→                <>
+   638→                  <Ticket className="mr-2 h-4 w-4" />
+   639→                  Generate
+   640→                </>
+   641→              )}
+   642→            </Button>
+   643→          </DialogFooter>
+   644→        </DialogContent>
+   645→      </Dialog>
+   646→
+   647→      {/* Generated Codes Result Dialog */}
+   648→      <Dialog open={resultDialogOpen} onOpenChange={setResultDialogOpen}>
+   649→        <DialogContent className="sm:max-w-2xl max-h-[80vh] overflow-y-auto">
+   650→          <DialogHeader>
+   651→            <DialogTitle>Voucher Berhasil Digenerate</DialogTitle>
+   652→          </DialogHeader>
+   653→
+   654→          <div className="space-y-4">
+   655→            <p className="text-sm text-muted-foreground">
+   656→              {generatedCodes.length} voucher untuk paket <strong>{generatedPlanName}</strong> telah digenerate:
+   657→            </p>
+   658→
+   659→            {/* Printable area */}
+   660→            <div ref={printRef} className="voucher-grid grid grid-cols-2 gap-3">
+   661→              {generatedCodes.map((code, index) => (
+   662→                <div key={index} className="rounded-lg border-2 border-dashed border-muted-foreground/30 p-4 text-center">
+   663→                  <p className="text-xs text-muted-foreground">{generatedPlanName}</p>
+   664→                  <p className="my-2 font-mono text-xl font-bold tracking-[0.2em] text-emerald-700">{code}</p>
+   665→                  <div className="flex items-center justify-center gap-1">
+   666→                    <Button
+   667→                      variant="ghost"
+   668→                      size="sm"
+   669→                      className="h-7 text-xs"
+   670→                      onClick={() => handleCopy(code, `gen-${index}`)}
+   671→                    >
+   672→                      {copiedId === `gen-${index}` ? (
+   673→                        <Check className="mr-1 h-3 w-3 text-emerald-500" />
+   674→                      ) : (
+   675→                        <Copy className="mr-1 h-3 w-3" />
+   676→                      )}
+   677→                      Salin
+   678→                    </Button>
+   679→                  </div>
+   680→                </div>
+   681→              ))}
+   682→            </div>
+   683→          </div>
+   684→
+   685→          <DialogFooter className="flex-col gap-2 sm:flex-row">
+   686→            <Button variant="outline" onClick={handlePrint} className="gap-2">
+   687→              <Printer className="h-4 w-4" />
+   688→              Cetak Voucher
+   689→            </Button>
+   690→            <Button
+   691→              onClick={() => setResultDialogOpen(false)}
+   692→              className="bg-emerald-600 hover:bg-emerald-700"
+   693→            >
+   694→              Selesai
+   695→            </Button>
+   696→          </DialogFooter>
+   697→        </DialogContent>
+   698→      </Dialog>
+   699→    </div>
+   700→  )
+   701→}
+   702→
